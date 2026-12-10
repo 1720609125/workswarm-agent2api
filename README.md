@@ -2,8 +2,8 @@
 
 把 openJiuwen **WorkSwarm 桌面端的免费模型额度**接入 Agent2API：支持**华为账号网页登录**（浏览器授权、回调自动认领，与桌面端远程登录同一机制），也可粘贴桌面登录的 `refresh_token`；之后插件自动换取并续期 `id_token`，在 Agent2API 里直接用 WorkSwarm 的免费模型对话、看每日额度。
 
-- 插件包：`dist/workswarm-agent2api-0.1.1-wasm32-unknown-unknown.zip`（约 149 KB）
-  SHA256：`51e673cd6305ebbf5d493c38afadf36c05b97838cb671c16d6a3fc0eaa4f9cc2`
+- 插件包：`dist/workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip`（约 149 KB）
+  SHA256：`e9cd6885ba829b2646b9b19ce501e992d78f090cd6f4e5253cc96fe87f61f662`
   （包 id 原为 `agent2api-wasm-workswarm`；因社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `workswarm-agent2api`；provider id 不变）
 - **每分钟 token 限流（固定 400 万，按账号独立）**：上游 WorkSwarm 的硬限制就是 400 万 token/分钟，
   插件按账号累计上游 `usage.total_tokens`，本分钟用满 400 万后，下一次请求在**发出前**直接返回
@@ -15,7 +15,7 @@
 
 ## 发布与收录
 
-- **Gitee Release**：`v0.1.1` 正式 Release 附 `workswarm-agent2api-0.1.1-wasm32-unknown-unknown.zip` 与同名 `.sha256`，匿名下载已校验。
+- **Gitee Release**：`v0.1.2` 正式 Release 附 `workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip` 与同名 `.sha256`，匿名下载已校验。
 - **自定义插件源（已上线）**：Agent2API → 插件 → 插件设置 → 插件源，填
   `https://gitee.com/agentmax/agent2api-plugin-source/raw/master/catalog.json`
 - **社区自动收录（GitHub 通道）**：公开仓根目录清单 + 正式 Release 资产 + Topics `agent2api-plugin` 三件套；包 id 已避开官方前缀（`workswarm-agent2api`）。
@@ -36,7 +36,7 @@
 
 ## 安装与登录
 
-1. **导入插件**：Agent2API → 插件页 → 导入本地插件包 → 选择 `dist/workswarm-agent2api-0.1.1-wasm32-unknown-unknown.zip`。
+1. **导入插件**：Agent2API → 插件页 → 导入本地插件包 → 选择 `dist/workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip`。
 2. **添加账号**（二选一）：
    - **方式 A：华为账号网页登录（推荐）**：添加账号 → 选「华为账号网页登录」→ 浏览器打开华为官方授权页 → 登录并授权 → 插件每 2 秒向官方 ECS 认领授权结果，成功后自动添加账号，全程不用复制粘贴。远程访问面板时，也可把授权后浏览器里的回调地址粘贴进来兜底。
    - **方式 B：粘贴 refresh_token**：确保 WorkSwarm 桌面端已登录华为账号（无需保持运行），执行：
@@ -150,4 +150,5 @@ node smoke-test.mjs dist\workswarm.wasm
 ## 发布到社区（可选）
 
 按 [Agent2Providers](https://github.com/ProvidersPlugin/Agent2Providers) 规范，把本目录作为 `wasm/workswarm/` 提 PR 即可进入官方插件列表；`pack.json`/`wasm.json` 已按命名与能力声明规范写好（`verified: false` 为第三方插件默认值）。
+
 
