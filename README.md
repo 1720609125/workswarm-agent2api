@@ -20,7 +20,7 @@
   `https://gitee.com/agentmax/agent2api-plugin-source/raw/master/catalog.json`
 - **社区自动收录（GitHub 通道）**：公开仓根目录清单 + 正式 Release 资产 + Topics `agent2api-plugin` 三件套；包 id 已避开官方前缀（`workswarm-agent2api`）。
 
-## 已验证（2026-12-09，本机真实调用）
+## 已验证（2026-12-10，本机真实调用）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -150,3 +150,4 @@ node smoke-test.mjs dist\workswarm.wasm
 ## 发布到社区（可选）
 
 按 [Agent2Providers](https://github.com/ProvidersPlugin/Agent2Providers) 规范，把本目录作为 `wasm/workswarm/` 提 PR 即可进入官方插件列表；`pack.json`/`wasm.json` 已按命名与能力声明规范写好（`verified: false` 为第三方插件默认值）。
+
