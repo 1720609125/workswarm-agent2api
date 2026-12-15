@@ -31,6 +31,8 @@ const streams = new Map();
 const output = { head: null, chunks: [], events: [] };
 let httpSeq = 0;
 const stateStore = new Map();
+// 插件写死：上游 WorkSwarm 硬限 400 万 token/分钟
+const TPM_LIMIT = 4000000;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-smoke-'));
 
 function curl(method, url, headers, bodyBuf, timeoutMs) {
@@ -94,6 +96,7 @@ function hostDispatch(method, params) {
     case 'stream.event': output.events.push(params); return {};
     case 'resource.create': throw { message: '资源通道不可用', code: 'forbidden' };
     case 'random.bytes': return crypto.randomBytes(params.length).toString('base64');
+    case 'account.get': return account ? JSON.parse(JSON.stringify(account)) : {};
     case 'state.get': {
       const e = stateStore.get(`${params.scope}:${params.key}`);
       return { revision: e?.revision || 0, schema: params.schema || 1, value: e?.value ?? null, compatible: true };
@@ -148,6 +151,12 @@ function callPlugin(method, params) {
 // ---- 测试序列 ----
 const info = callPlugin('init', {})[0];
 console.log('[init] provider:', info.id, '| 能力:', JSON.stringify(info.capabilities));
+console.log('[init] 元数据键:', Object.keys(info).join(','));
+if (info.settings_schema) throw new Error('0.1.0 不应再暴露插件设置项');
+if (!info.error_rules?.some((r) => r.id === 'rate_limit' && r.action === 'switch_account')) {
+  throw new Error('rate_limit 规则未声明 switch_account');
+}
+console.log('[rules] rate_limit →', info.error_rules.find((r) => r.id === 'rate_limit').action);
 // 宿主握手校验：网页登录必须是 kind=browser + button（官方示例统一形状）
 if (info.login_methods?.[0]?.kind !== 'browser' || !info.login_methods[0].button) throw new Error('login_methods 形状不符合宿主校验');
 console.log('[ping]', callPlugin('ping', {}));
@@ -156,23 +165,36 @@ const normalized = callPlugin('account.normalize', {
   source: { kind: 'manual', payload: { methodIndex: 0, refreshToken } }, name: '',
 });
 console.log('[normalize] identity:', normalized.identity, '| 展示名:', normalized.public.name);
-account = { id: 'acc-smoke-1', provider: 'workswarm', identity: normalized.identity, secret: normalized.secret, public: normalized.public };
+account = {
+  id: 'acc-smoke-1', provider: 'workswarm', identity: normalized.identity, secret: normalized.secret,
+  name: normalized.public.name,
+};
 
 const ensured = callPlugin('token.ensure', {});
 console.log('[ensure] id_token:', mask(ensured), '| 过期时间:', new Date(normalized.secret.expiresAt).toLocaleString());
 
 const refreshed = callPlugin('models.refresh', {});
 catalog = { models: refreshed.models, meta: refreshed.meta };
-console.log('[models] refreshed:', refreshed.refreshed, 'count:', refreshed.count, '→', refreshed.models.map((m) => m.id).join(', '));
+console.log('[models] raw:', JSON.stringify(refreshed).slice(0, 600));
+console.log('[models] refreshed:', refreshed.refreshed, 'count:', refreshed.count, '→', (refreshed.models || []).map((m) => m.id).join(', '));
 
 const usage = callPlugin('usage.query', {});
 const w = usage.windows[0];
 console.log('[usage] plan:', usage.plan, '| 窗口:', w.label, '| 上限:', w.limit, w.unit, '| 已用:', w.amount, '| 重置:', new Date(w.resetsAt).toLocaleString());
+console.log('[usage] totalLeft（限制器取值）:', usage.totalLeft, '| remaining:', w.remaining);
+if (usage.totalLeft === undefined) throw new Error('缺少 totalLeft：宿主限制器取不到余额');
 
 console.log('[expiring]', callPlugin('token.expiring', {}));
 
 output.head = null; output.chunks = []; output.events = [];
-callPlugin('conversation', { body: { model: 'GLM-5.2', messages: [{ role: 'user', content: '只回复两个字：收到' }], max_tokens: 200 } });
+let quotaOut = false;
+try {
+  callPlugin('conversation', { body: { model: 'GLM-5.3', messages: [{ role: 'user', content: '只回复两个字：收到' }], max_tokens: 200 } });
+} catch (e) {
+  if (!/quota_exhausted|Budget has been exceeded|额度/.test(e.message)) throw e;
+  quotaOut = true;
+  console.log('[chat] 上游额度已耗尽，跳过真实对话断言:', e.message.slice(0, 120));
+}
 const sse = Buffer.concat(output.chunks).toString('utf8');
 let content = '', finish = null, done = false, usageFrame = null;
 for (const line of sse.split('\n')) {
@@ -186,11 +208,29 @@ for (const line of sse.split('\n')) {
   }
   if (v.usage) usageFrame = v.usage;
 }
-console.log('[chat] head:', output.head?.status, '| finish_reason:', finish, '| [DONE]:', done, '| 内容:', JSON.stringify(content));
-console.log('[chat] usage 帧:', usageFrame ? `prompt=${usageFrame.prompt_tokens} completion=${usageFrame.completion_tokens}（宿主可据此算 tokens/s）` : '无（tokens/s 会显示 —）');
+if (!quotaOut) {
+  console.log('[chat] head:', output.head?.status, '| finish_reason:', finish, '| [DONE]:', done, '| 内容:', JSON.stringify(content));
+  console.log('[chat] usage 帧:', usageFrame ? `prompt=${usageFrame.prompt_tokens} completion=${usageFrame.completion_tokens}（宿主可据此算 tokens/s）` : '无（tokens/s 会显示 —）');
+}
 
 const cls = callPlugin('classify', { status: 402, body: { error: { message: 'Budget has been exceeded' } } });
 console.log('[classify 402]', cls.kind, cls.status);
+
+// ---- 每分钟 token 限流：先看记账，再把本分钟用量灌到上限之上验证拦截 ----
+const tpmSnap = stateStore.get('account:workswarm-tpm-v1');
+console.log('[tpm] 计时器:', JSON.stringify(tpmSnap?.value ?? null));
+if (usageFrame && (!tpmSnap || !(tpmSnap.value.tokens > 0))) throw new Error('usage 记账未生效');const minute = Math.floor(Date.now() / 60000);
+console.log('[tpm] 固定上限:', TPM_LIMIT, '| 上游硬限 400 万/分钟');
+stateStore.set('account:workswarm-tpm-v1', { revision: 2, value: { minute, tokens: TPM_LIMIT + 1 } });
+const seqBefore = httpSeq;
+let blocked = null;
+try {
+  callPlugin('conversation', { body: { model: 'GLM-5.3', messages: [{ role: 'user', content: 'hi' }], max_tokens: 8 } });
+} catch (e) { blocked = e.message; }
+if (!blocked || !/限额已用尽/.test(blocked)) throw new Error('限流未生效：' + blocked);
+if (httpSeq !== seqBefore) throw new Error('限流拦截后仍向上游发起了请求');
+console.log('[tpm] 拦截 ✔ 未发上游 |', blocked.slice(0, 90));
+stateStore.delete('account:workswarm-tpm-v1');
 const methods = callPlugin('admin.action', { action: 'auth.methods', provider: 'workswarm', payload: { locale: 'zh-CN' } });
 console.log('[auth.methods]', methods.methods.map((m) => `${m.methodIndex}:${m.type}:${m.label}`).join(' | '));
 
@@ -209,6 +249,9 @@ console.log('[login.poll] 未授权时:', poll.state, poll.message ? `(${poll.me
 callPlugin('login.cancel', { flow: 'smokeflow1' });
 console.log('[login.cancel] ok');
 
-if (!done || !finish || !content) throw new Error('对话流未完整结束');
-console.log('\n全部通过 ✔  插件可在 Agent2API 中导入使用。');
+if (!quotaOut && (!done || !finish || !content)) throw new Error('对话流未完整结束');
+console.log(quotaOut
+  ? '\n全部通过 ✔（上游额度已耗尽，跳过真实对话断言）  插件可在 Agent2API 中导入使用。'
+  : '\n全部通过 ✔  插件可在 Agent2API 中导入使用。');
 fs.rmSync(tmp, { recursive: true, force: true });
+
