@@ -1,9 +1,9 @@
 # WorkSwarm × Agent2API 提供商插件
 
-把 openJiuwen **WorkSwarm 桌面端的免费模型额度**接入 Agent2API：支持**华为账号网页登录**（浏览器授权、回调自动认领，与桌面端远程登录同一机制），也可粘贴桌面登录的 `refresh_token`；之后插件自动换取并续期 `id_token`，在 Agent2API 里直接用 WorkSwarm 的免费模型对话、看每日额度。
+把 openJiuwen **WorkSwarm 桌面端的免费模型额度**接入 Agent2API：支持**华为账号网页登录**（浏览器授权、回调自动认领，与桌面端远程登录同一机制），也可粘贴桌面登录的 `refresh_token`，或**导入凭据文件**（粘贴 / 拖拽 / 多选批量）；之后插件自动换取并续期 `id_token`，在 Agent2API 里直接用 WorkSwarm 的免费模型对话、看每日额度。
 
-- 插件包：`dist/workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip`（约 149 KB）
-  SHA256：`e9cd6885ba829b2646b9b19ce501e992d78f090cd6f4e5253cc96fe87f61f662`
+- 插件包：`dist/workswarm-agent2api-0.1.3-wasm32-unknown-unknown.zip`（约 150 KB）
+  SHA256：`67a9158b78028933eff2ea753c1af82aaf34fc05f862cd558fe3d01a7483c4ed`
   （包 id 原为 `agent2api-wasm-workswarm`；因社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `workswarm-agent2api`；provider id 不变）
 - **每分钟 token 限流（固定 400 万，按账号独立）**：上游 WorkSwarm 的硬限制就是 400 万 token/分钟，
   插件按账号累计上游 `usage.total_tokens`，本分钟用满 400 万后，下一次请求在**发出前**直接返回
@@ -15,6 +15,7 @@
 
 ## 发布与收录
 
+- **0.1.3**：新增「导入凭据文件」登录方式（methodIndex 2，宿主 `file` 声明），登录面板现有 3 个页签。
 - **Gitee Release**：`v0.1.2` 正式 Release 附 `workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip` 与同名 `.sha256`，匿名下载已校验。
 - **自定义插件源（已上线）**：Agent2API → 插件 → 插件设置 → 插件源，填
   `https://gitee.com/agentmax/agent2api-plugin-source/raw/master/catalog.json`
@@ -36,14 +37,15 @@
 
 ## 安装与登录
 
-1. **导入插件**：Agent2API → 插件页 → 导入本地插件包 → 选择 `dist/workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip`。
-2. **添加账号**（二选一）：
+1. **导入插件**：Agent2API → 插件页 → 导入本地插件包 → 选择 `dist/workswarm-agent2api-0.1.3-wasm32-unknown-unknown.zip`。
+2. **添加账号**（三选一）：
    - **方式 A：华为账号网页登录（推荐）**：添加账号 → 选「华为账号网页登录」→ 浏览器打开华为官方授权页 → 登录并授权 → 插件每 2 秒向官方 ECS 认领授权结果，成功后自动添加账号，全程不用复制粘贴。远程访问面板时，也可把授权后浏览器里的回调地址粘贴进来兜底。
    - **方式 B：粘贴 refresh_token**：确保 WorkSwarm 桌面端已登录华为账号（无需保持运行），执行：
      ```powershell
      pwsh -File extract-workswarm-token.ps1
      ```
      脚本用本机 `.install_key` 解密 `~/.jiuwenswarm/auth/sessions.json`，把 `refresh_token` 复制到剪贴板（屏幕上只显示尾号），粘贴到「粘贴 refresh_token」方式里。
+   - **方式 C：导入凭据文件**（0.1.3 起）：选「导入凭据文件」页签，把含 `refresh_token` 的 JSON **粘贴**进来，或**拖拽 / 多选多个文件**批量导入（每个文件建一个账号）。支持 Agent2API 导出账号文件（`{"provider":"workswarm","secret":{"refresh_token":"…"}}`）等任意嵌套结构，插件会递归找 `refreshToken` / `refresh_token` / `token`。桌面端加密的 `sessions.json`（`iv`/`tag`/`data`）插件无法解密，会直接提示改用方式 B 的提取脚本。
 3. 插件会立即换取 id_token 并拉取模型目录，之后每小时自动续期，无需再管。
 
 ## 功能
@@ -135,16 +137,26 @@ node smoke-test.mjs dist\workswarm.wasm
 
 用 Node 模拟宿主 ABI（`agent2api.call/read`，含 random/state 宿主能力），HTTP 经系统 curl 真实转发，跑通 导入→续期→目录→额度→对话→错误分类→网页登录协议 全链路。
 
+凭据导入专项（离线打桩，不连上游）：
+
+```powershell
+node test-credential-import.mjs
+```
+
+覆盖 页签声明与本地化标签、四种凭据形态（平铺 / 嵌套 / 裸令牌 / 批量 `authFileContent`）、
+五类错误分支（加密 `sessions.json`、坏 JSON、缺字段、空内容、上游拒绝且脱敏），共 17 项断言。
+
 ## 文件清单
 
 | 文件 | 用途 |
 | --- | --- |
-| `src/lib.rs` | 插件全部逻辑（约 1100 行，含网页登录） |
+| `src/lib.rs` | 插件全部逻辑（约 1100 行，含网页登录与凭据文件导入） |
 | `Cargo.toml` / `pack.json` / `wasm.json` | 构建与插件 manifest（能力/origin 白名单） |
 | `assets/workswarm.svg` / `workswarm.png` | 图标（WorkSwarm 原版，取自桌面端安装包） |
 | `build.ps1` | 一键构建打包 |
 | `extract-workswarm-token.ps1` | 桌面凭据提取（复制到剪贴板） |
 | `smoke-test.mjs` | Node 宿主模拟端到端测试 |
+| `test-credential-import.mjs` | 凭据文件导入离线测试 |
 | `dist/*.zip` | 可导入的插件包 |
 
 ## 发布到社区（可选）
