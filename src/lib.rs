@@ -39,7 +39,7 @@ fn fallback_models() -> Vec<Value> {
 }
 
 fn metadata() -> Value {
-    json!({
+    let meta = json!({
         "id": PROVIDER,
         "label": "WorkSwarm 免费模型",
         "order": 1,
@@ -59,10 +59,29 @@ fn metadata() -> Value {
         }],
         "account_features": { "identifier": ["id"], "long_lived": true, "usage": true },
         "default_models": fallback_models()
-    })
+    });
+    // rate_limit / quota 默认动作就是 switch_account；把本地每分钟限流也归到这一类
+    sdk::error_rules::attach(
+        meta,
+        vec![
+            sdk::error_rules::class("rate_limit", &[429], &["rate_limited", "workswarm_tpm_limit"]),
+        ],
+        vec![],
+    )
 }
 
-fn auth_methods() -> Value {
+fn file_label(locale: &str) -> &'static str {
+    match locale {
+        "en" => "Import credential file",
+        "ja" => "認証ファイルを取り込む",
+        "ko" => "인증 파일 가져오기",
+        "pt-BR" => "Importar arquivo de credenciais",
+        "zh-Hant" => "匯入憑據檔案",
+        _ => "导入凭据文件",
+    }
+}
+
+fn auth_methods(locale: &str) -> Value {
     json!({ "methods": [{
         "methodIndex": 0, "type": "api", "label": "粘贴 refresh_token",
         "prompts": [{ "key": "refreshToken", "type": "text", "label": "refresh_token", "secret": true }],
@@ -72,6 +91,16 @@ fn auth_methods() -> Value {
         "prompts": [{ "key": "name", "type": "text", "label": "备注名", "optional": true }],
         "browserMode": "choice", "manualCallback": true, "callbackInput": "url", "validatesCallback": true,
         "instructions": "在浏览器完成华为账号授权后自动添加账号（插件轮询认领授权结果，与桌面端远程登录同一机制）；远程访问面板时，可粘贴授权后的回调地址。"
+    }, {
+        // 宿主把带 file 声明的 api 方法渲染成「导入凭据文件」页：可粘贴、拖拽或一次选多个文件，
+        // 每个文件建一个账号（单文件文本走 authFileContent，多文件由宿主按份提交）。
+        "methodIndex": 2, "type": "api", "label": file_label(locale),
+        "file": { "field": "credentialJson", "accept": ".json,.txt,.info,.bin,.dsh", "maxBytes": 262144, "binary": false },
+        "prompts": [{
+            "key": "credentialJson", "type": "text", "label": "凭据 JSON",
+            "placeholder": "{\"refresh_token\":\"…\"} 或提取脚本导出的会话 JSON"
+        }],
+        "instructions": "选择或粘贴 WorkSwarm 凭据文件即可导入账号：支持含 refresh_token 的 JSON（提取脚本产物、会话文件或 Agent2API 导出的账号文件），支持多选批量导入。"
     }] })
 }
 
@@ -437,11 +466,52 @@ fn extract_refresh(raw: &str) -> Result<String> {
 
 fn normalize(params: &Value) -> Result<Value> {
     let source = &params["source"];
-    let raw = match source["kind"].as_str() {
-        Some("manual") => text(&source["payload"], &["refreshToken", "refresh_token", "token", "credentialJson"]),
+    let mut raw = match source["kind"].as_str() {
+        Some("manual") => {
+            // 宿主把表单字段放在 source.payload.inputs（新）或 source.payload 平铺（旧）
+            let nested = text(&source["payload"]["inputs"],
+                &["refreshToken", "refresh_token", "token", "credentialJson", "credentialText", "credential", "credentials"]);
+            if nested.is_empty() {
+                text(&source["payload"],
+                    &["refreshToken", "refresh_token", "token", "credentialJson", "credentialText", "credential", "credentials"])
+            } else {
+                nested
+            }
+        }
+        // 凭据文件：宿主把文件文本原样放进来（单文件 authFileContent / 多文件逐份提交）
         Some("file_text") => source["content"].as_str().unwrap_or("").to_string(),
-        _ => return Err(Error::http(400, "请粘贴 WorkSwarm 桌面端的 refresh_token")),
+        _ => String::new(),
     };
+    if raw.trim().is_empty() {
+        for candidate in [
+            &params["authFileContent"],
+            &params["payload"]["authFileContent"],
+            &params["payload"]["credentialJson"],
+            &params["payload"]["credentialText"],
+            &params["payload"]["inputs"]["credentialJson"],
+            &params["payload"]["inputs"]["credentialText"],
+            &params["payload"]["inputs"]["credential"],
+            &params["payload"]["inputs"]["credentials"],
+            &source["content"],
+            &source["payload"]["credentialJson"],
+            &source["payload"]["credentialText"],
+            &source["payload"]["credential"],
+            &source["payload"]["credentials"],
+        ] {
+            if let Some(value) = candidate.as_str().filter(|s| !s.trim().is_empty()) {
+                raw = value.to_string();
+                break;
+            }
+        }
+    }
+    if raw.trim().is_empty() {
+        return Err(Error::http(400, "请提供 refresh_token，或使用「导入凭据文件」上传账号凭据"));
+    }
+    // 桌面端 sessions.json 是 AES-256-GCM 密封包（install_key 在本机），插件侧无法解密
+    if raw.contains("\"iv\"") && raw.contains("\"tag\"") && raw.contains("\"data\"") {
+        return Err(Error::http(400,
+            "这是桌面端加密的 sessions.json，插件无法解密；请用配套脚本提取 refresh_token，或上传含 refresh_token 的 JSON"));
+    }
     let refresh = extract_refresh(&raw)?;
     if refresh.len() < 16 || refresh.len() > 8192 {
         return Err(Error::http(400, "refresh_token 长度异常，请确认复制完整"));
@@ -593,14 +663,21 @@ fn usage_query() -> Result<Value> {
         "30d" => ("monthly", "每月免费额度"),
         _ => ("daily", "免费额度"),
     };
-    Ok(json!({
+    let mut usage = json!({
         "provider": PROVIDER, "unit": "USD", "plan": "免费开发者",
         "windows": [{
             "label": label, "window": window, "key": window, "unit": "USD",
             "amount": spend, "remaining": remaining, "limit": budget,
             "remainingPercent": percent, "resetsAt": timestamp_ms(&info["budget_reset_at"])
         }]
-    }))
+    });
+    // 宿主的「限制器」判定（账号主额度·剩余额度）只认顶层标量：
+    // totalLeft / available / 唯一非周期标量窗口；带 window/remainingPercent/resetsAt
+    // 的窗口会被判成"滚动窗口"而提取不到余额，导致限额规则永远不触发。
+    if let Some(left) = remaining {
+        usage["totalLeft"] = json!(left);
+    }
+    Ok(usage)
 }
 
 // ---------------------------------------------------------------- errors
@@ -828,8 +905,11 @@ impl Output {
                 }
             }
         }
-        if self.finish && value.get("usage").is_some_and(|u| !u.is_null()) {
-            useful = true;
+        if value.get("usage").is_some_and(|u| !u.is_null()) {
+            tpm_record(usage_tokens(&value));
+            if self.finish {
+                useful = true;
+            }
         }
         self.emit(format!("data: {raw}\n\n").as_bytes(), useful)
     }
@@ -865,10 +945,91 @@ fn relay_json(v: Value) -> Result<()> {
         "finish_reason": choice["finish_reason"].as_str().unwrap_or("stop") }]);
     sdk::stream_event(&last)?;
     sdk::stream_bytes(b"data: [DONE]\n\n")?;
+    tpm_record(usage_tokens(&v));
     Ok(())
 }
 
+// ---------------------------------------------------------------- 每分钟 token 限流
+//
+// 上游 WorkSwarm 的硬限制是 400 万 token/分钟。插件按账号独立记账，
+// 本分钟用满 400 万后，下一次请求在发出前直接 429，宿主按 rate_limit 规则
+// 冷却该账号并切到其他可用账号（不设 UI，无配置项）。
+
+const TPM_KEY: &str = "workswarm-tpm-v1";
+const TPM_WINDOW_MS: i64 = 60_000;
+const TPM_DEFAULT: u64 = 4_000_000;
+
+fn tpm_limit() -> u64 {
+    TPM_DEFAULT
+}
+
+fn tpm_minute() -> i64 {
+    sdk::now() / TPM_WINDOW_MS
+}
+
+/// 计数固定挂在账号作用域：宿主收到 429 会冷却并切到其他账号，各自计数互不影响。
+fn tpm_used() -> u64 {
+    let value = state::get(Scope::Account, TPM_KEY, 1).map(|s| s.value).unwrap_or(Value::Null);
+    if value["minute"].as_i64().unwrap_or(-1) != tpm_minute() {
+        return 0;
+    }
+    value["tokens"].as_u64().unwrap_or(0)
+}
+
+/// 发出上游请求之前判定：本分钟额度已用尽就不再花钱，直接 429 让宿主切号。
+fn tpm_guard() -> Result<()> {
+    let limit = tpm_limit();
+    if limit == 0 {
+        return Ok(());
+    }
+    let used = tpm_used();
+    if used >= limit {
+        return Err(Error::http(
+            429,
+            format!("WorkSwarm 每分钟 token 限额已用尽（{used}/{limit} tokens），本分钟暂停该账号，自动切换到其他可用账号"),
+        )
+        .with_code("workswarm_tpm_limit"));
+    }
+    Ok(())
+}
+
+fn tpm_record(tokens: u64) {
+    if tokens == 0 || tpm_limit() == 0 {
+        return;
+    }
+    let scope = Scope::Account;
+    let minute = tpm_minute();
+    for _ in 0..3 {
+        let snapshot = match state::get(scope, TPM_KEY, 1) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let base = if snapshot.value["minute"].as_i64().unwrap_or(-1) == minute {
+            snapshot.value["tokens"].as_u64().unwrap_or(0)
+        } else {
+            0
+        };
+        let value = json!({ "minute": minute, "tokens": base.saturating_add(tokens) });
+        match state::compare_exchange(scope, TPM_KEY, 1, snapshot.revision, value, 120_000) {
+            Ok(true) => return,
+            Ok(false) => continue,
+            Err(_) => return,
+        }
+    }
+}
+
+fn usage_tokens(value: &Value) -> u64 {
+    let usage = &value["usage"];
+    if usage.is_null() {
+        return 0;
+    }
+    usage["total_tokens"].as_u64().unwrap_or_else(|| {
+        usage["prompt_tokens"].as_u64().unwrap_or(0) + usage["completion_tokens"].as_u64().unwrap_or(0)
+    })
+}
+
 fn conversation(params: &mut Value) -> Result<()> {
+    tpm_guard()?;
     let token = ensure(false)?;
     let secret = sdk::account()?["secret"].clone();
     let g = gateway_from_secret(&secret);
@@ -1233,7 +1394,8 @@ fn handle(method: &str, mut params: Value) -> Result<Value> {
         "init" => Ok(json!([metadata()])),
         "ping" => Ok(json!(true)),
         "provider.info" => Ok(metadata()),
-        "admin.action" if params["action"] == "auth.methods" => Ok(auth_methods()),
+        "admin.action" if params["action"] == "auth.methods" => Ok(auth_methods(
+            params["payload"]["locale"].as_str().unwrap_or("zh-CN"))),
         "admin.action" if params["action"] == "quota.sources" => Ok(json!([])),
         "account.normalize" => normalize(&params),
         "account.view" => Ok(view(&params["secret"])),
