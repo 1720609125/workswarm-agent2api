@@ -2,8 +2,8 @@
 
 把 openJiuwen **WorkSwarm 桌面端的免费模型额度**接入 Agent2API：支持**华为账号网页登录**（浏览器授权、回调自动认领，与桌面端远程登录同一机制），也可粘贴桌面登录的 `refresh_token`，或**导入凭据文件**（粘贴 / 拖拽 / 多选批量）；之后插件自动换取并续期 `id_token`，在 Agent2API 里直接用 WorkSwarm 的免费模型对话、看每日额度。
 
-- 插件包：`dist/workswarm-agent2api-0.1.3-wasm32-unknown-unknown.zip`（约 150 KB）
-  SHA256：`67a9158b78028933eff2ea753c1af82aaf34fc05f862cd558fe3d01a7483c4ed`
+- 插件包：`dist/workswarm-agent2api-0.1.4-wasm32-unknown-unknown.zip`（153,918 字节）
+  SHA256：`ec09d1fad4b1aa50e8decc73892bc7e2822949abc7f4508774fbade9bb2a8697`
   （包 id 原为 `agent2api-wasm-workswarm`；因社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `workswarm-agent2api`；provider id 不变）
 - **每分钟 token 限流（固定 400 万，按账号独立）**：上游 WorkSwarm 的硬限制就是 400 万 token/分钟，
   插件按账号累计上游 `usage.total_tokens`，本分钟用满 400 万后，下一次请求在**发出前**直接返回
@@ -15,6 +15,7 @@
 
 ## 发布与收录
 
+- **0.1.4**：适配 WorkSwarm 桌面端 0.2.11b1 —— 协议未变，仅把内置兜底模型列表里的 `openPangu-2.0-Pro` 更新为 `openPangu-2.1-Pro`（与官方 `/v1/models` 当前 4 个模型一致）。
 - **0.1.3**：新增「导入凭据文件」登录方式（methodIndex 2，宿主 `file` 声明），登录面板现有 3 个页签。
 - **Gitee Release**：`v0.1.2` 正式 Release 附 `workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip` 与同名 `.sha256`，匿名下载已校验。
 - **自定义插件源（已上线）**：Agent2API → 插件 → 插件设置 → 插件源，填
@@ -96,7 +97,7 @@ login.poll（每 2s）：POST https://aigw.openjiuwen.com/account-kit/claim
 - 插件网络白名单仍只有 `aigw.openjiuwen.com`：authorize 页由宿主浏览器打开，插件不 fetch 华为域名。
 - 用户取消授权（error=access_denied）→ 明确提示已取消；超时/状态失效 → 提示重新发起。
 
-## 请求指纹（与 WorkSwarm 0.2.10 桌面端逐头对齐）
+## 请求指纹（与 WorkSwarm 0.2.11b1 桌面端逐头对齐）
 
 版本号均取自本机安装包实测：openai **2.54.0**、requests **2.34.2**、httpx 0.28.1、CPython **3.11.15**（python311.dll）。
 
@@ -113,7 +114,7 @@ login.poll（每 2s）：POST https://aigw.openjiuwen.com/account-kit/claim
 - **非官方客户端**：免费 token 来自官方开发者活动，绕过桌面端调用可能违反服务条款，存在风控/封号风险（magpie 社区的 antigravity 插件就因封号被撤下）。建议只用自己账号的赠送额度，不要共享凭据。
 - **refresh_token 轮换**：若华为侧轮换 refresh_token，插件保存的是新值，桌面端旧值可能失效——桌面端提示重新登录时，重跑提取脚本再粘贴一次即可。
 - **额度**：每日 30 USD（LiteLLM 计价），北京时间 08:00 重置；耗尽返回 402，插件会明确提示而不是静默失败。
-- **版本漂移**：WorkSwarm 0.2.10 实测通过；官方改接口/加密格式后需更新插件。
+- **版本漂移**：WorkSwarm 0.2.11b1（2026-12-21 更新）实测通过，协议与 0.2.10 一致；官方改接口/加密格式后需更新插件。
 - 插件运行在 Agent2API WASM 沙箱中，**不能读本地文件**；网页登录走官方 OAuth 回调认领，粘贴方式作为兜底；凭据由 Agent2API 加密保管。
 
 ## 从源码构建
