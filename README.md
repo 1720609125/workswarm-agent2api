@@ -2,8 +2,8 @@
 
 把 openJiuwen **WorkSwarm 桌面端的免费模型额度**接入 Agent2API：支持**华为账号网页登录**（浏览器授权、回调自动认领，与桌面端远程登录同一机制），也可粘贴桌面登录的 `refresh_token`，或**导入凭据文件**（粘贴 / 拖拽 / 多选批量）；之后插件自动换取并续期 `id_token`，在 Agent2API 里直接用 WorkSwarm 的免费模型对话、看每日额度。
 
-- 插件包：`dist/workswarm-agent2api-0.1.4-wasm32-unknown-unknown.zip`（153,918 字节）
-  SHA256：`ec09d1fad4b1aa50e8decc73892bc7e2822949abc7f4508774fbade9bb2a8697`
+- 插件包：`dist/workswarm-agent2api-0.1.5-wasm32-unknown-unknown.zip`（153,989 字节）
+  SHA256：`8c8bb42029b2b61641d74135424bd0b1e6137f533718f094292ba71674c4f8f9`
   （包 id 原为 `agent2api-wasm-workswarm`；因社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `workswarm-agent2api`；provider id 不变）
 - **每分钟 token 限流（固定 400 万，按账号独立）**：上游 WorkSwarm 的硬限制就是 400 万 token/分钟，
   插件按账号累计上游 `usage.total_tokens`，本分钟用满 400 万后，下一次请求在**发出前**直接返回
@@ -15,6 +15,7 @@
 
 ## 发布与收录
 
+- **0.1.5**：metadata 显式声明 `refresh_uses_account: true` —— WorkSwarm `/v1/models` 需要 id_token（无鉴权实测 401 APIG.0305），`models.refresh` 必须带账号；此前靠宿主契约库默认值兜底为 true，现显式声明避免依赖隐式默认。其余代码与 0.1.4 一致。
 - **0.1.4**：适配 WorkSwarm 桌面端 0.2.11b1 —— 协议未变，仅把内置兜底模型列表里的 `openPangu-2.0-Pro` 更新为 `openPangu-2.1-Pro`（与官方 `/v1/models` 当前 4 个模型一致）。
 - **0.1.3**：新增「导入凭据文件」登录方式（methodIndex 2，宿主 `file` 声明），登录面板现有 3 个页签。
 - **Gitee Release**：`v0.1.2` 正式 Release 附 `workswarm-agent2api-0.1.2-wasm32-unknown-unknown.zip` 与同名 `.sha256`，匿名下载已校验。
@@ -27,7 +28,7 @@
 | 项目 | 结果 |
 | --- | --- |
 | 凭据导入（refresh_token → id_token） | ✔ 账号「沐白」 |
-| 模型目录 | ✔ DeepSeek-V4.1-Flash-1017 / GLM-5.3 / GLM-5.2 / openPangu-2.0-Pro |
+| 模型目录 | ✔ DeepSeek-V4.1-Flash-1017 / GLM-5.3 / GLM-5.2 / openPangu-2.1-Pro |
 | 额度查询 | ✔ 每日 30 USD，北京时间 08:00 重置 |
 | 流式对话 | ✔ SSE 完整转发，finish_reason=stop + [DONE] |
 | 错误分类（402 额度耗尽） | ✔ quota_limited |
@@ -38,7 +39,7 @@
 
 ## 安装与登录
 
-1. **导入插件**：Agent2API → 插件页 → 导入本地插件包 → 选择 `dist/workswarm-agent2api-0.1.3-wasm32-unknown-unknown.zip`。
+1. **导入插件**：Agent2API → 插件页 → 导入本地插件包 → 选择 `dist/workswarm-agent2api-0.1.5-wasm32-unknown-unknown.zip`。
 2. **添加账号**（三选一）：
    - **方式 A：华为账号网页登录（推荐）**：添加账号 → 选「华为账号网页登录」→ 浏览器打开华为官方授权页 → 登录并授权 → 插件每 2 秒向官方 ECS 认领授权结果，成功后自动添加账号，全程不用复制粘贴。远程访问面板时，也可把授权后浏览器里的回调地址粘贴进来兜底。
    - **方式 B：粘贴 refresh_token**：确保 WorkSwarm 桌面端已登录华为账号（无需保持运行），执行：
