@@ -28,7 +28,7 @@ fn fallback_models() -> Vec<Value> {
         ("DeepSeek-V4.1-Flash-1017", "DeepSeek V4.1 Flash"),
         ("GLM-5.3", "GLM 5.3"),
         ("GLM-5.2", "GLM 5.2"),
-        ("openPangu-2.0-Pro", "openPangu 2.0 Pro"),
+        ("openPangu-2.1-Pro", "openPangu 2.1 Pro"),
     ]
     .iter()
     .map(|(id, name)| {
